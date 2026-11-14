@@ -3,8 +3,11 @@
 //
 // Words can be said, taught by items, required by perks, or applied by themselves while an item is
 // worn or carried or a perk is held. The words used are shown on screen in a script and colour of
-// the player's choosing. Everything is edited in game (Voice Casting's MCM, Add-ons) and kept in
-// Data/SKSE/Plugins/VoiceCastingMetamagic.json.
+// the player's choosing, on the subtitle line as they are said, before the spell goes off.
+//
+// The words come from Data/SKSE/Plugins/VoiceCastingMetamagic.json and from any .json other mods
+// drop into Data/SKSE/Plugins/VoiceCastingMetamagic/. Neither is ever written: changes made in
+// game (Voice Casting's MCM, Add-ons, Metamagic) are kept in the save, per character.
 //
 // It uses only Voice Casting's public API (VoiceCastingAPI.h): RegisterModifier for the words, a
 // "precast" hook that turns the words into the cast's values, AddMenuPage for its settings and
@@ -17,6 +20,7 @@ namespace
 	using namespace vcsub;
 
 	constexpr auto kConfigPath = "Data/SKSE/Plugins/VoiceCastingMetamagic.json";
+	constexpr auto kDropFolder = "Data/SKSE/Plugins/VoiceCastingMetamagic/";
 	constexpr auto kOwner = "VoiceCastingMetamagic";
 
 	struct Modifier
@@ -47,8 +51,9 @@ namespace
 		std::string           overLimitReason = "you can't shape more magic this fight";
 		bool                  unmetSkillCancels = false;
 		std::string           unmetSkillReason = "you lack the skill to shape it so";
+		float holdSeconds = 5.0f;  // words said by themselves wait this long for the next cast (0: they must come with it)
 		// how the words used are shown
-		int   showWhere = 1;  // 0 off, 1 notification, 2 subtitle
+		int   showWhere = 2;  // 0 off, 1 notification, 2 subtitle
 		int   showFont = 2;   // kFonts
 		int   showColor = 0xE8B040;
 		int   showSize = 24;
@@ -59,20 +64,36 @@ namespace
 	constexpr const char* kFonts[] = { "$EverywhereFont", "$EverywhereBoldFont", "$DragonFont", "$DaedricFont", "$FalmerFont", "$DwemerFont", "$MageScriptFont", "$HandwrittenFont", "$SkyrimBooks" };
 
 	Config g_config;
+	Config g_shipped;         // the shipped file and dropped-in files, as every character starts
+	bool   g_edited = false;  // this character changed something: kept in the save
 	int    g_usedThisFight = 0;
 	int    g_selected = 0;
 
-	Config read_config()
+	Modifier modifier_from(const nlohmann::json& item)
 	{
-		Config        config;
-		std::ifstream in(kConfigPath);
-		if (!in) {
-			logs::warn("{} is missing; no modifiers", kConfigPath);
-			return config;
-		}
-		try {
-			const auto doc = nlohmann::json::parse(in, nullptr, true, true);  // comments allowed
+		Modifier m;
+		m.id = item.value("id", "");
+		m.words = item.value("words", "");
+		m.enabled = item.value("enabled", true);
+		m.magnitude = item.value("magnitude", 1.0f);
+		m.duration = item.value("duration", 1.0f);
+		m.area = item.value("area", 1.0f);
+		m.range = item.value("range", 1.0f);
+		m.cost = item.value("cost", 1.0f);
+		m.experience = item.value("experience", 1.0f);
+		m.burstSeconds = item.value("burstSeconds", 1.0f);
+		m.count = (std::max)(item.value("count", 1), 1);
+		m.minSkill = item.value("minSkill", 0);
+		m.access.read(item);
+		return m;
+	}
+
+	Config parse(const nlohmann::json& doc)
+	{
+		Config config;
+		{
 			config.wordsAfterIncantation = doc.value("wordsAfterIncantation", config.wordsAfterIncantation);
+			config.holdSeconds = doc.value("holdSeconds", config.holdSeconds);
 			config.repeatsStack = doc.value("repeatsStack", config.repeatsStack);
 			config.maxPerCast = doc.value("maxPerCast", config.maxPerCast);
 			config.combatLimit = doc.value("combatLimit", config.combatLimit);
@@ -88,46 +109,55 @@ namespace
 				config.showSeconds = show->value("seconds", config.showSeconds);
 			}
 			for (const auto& item : doc.value("modifiers", nlohmann::json::array())) {
-				Modifier m;
-				m.id = item.value("id", "");
-				m.words = item.value("words", "");
-				if (m.id.empty() || m.words.empty()) {
-					continue;
+				auto m = modifier_from(item);
+				if (!m.id.empty() && !m.words.empty()) {
+					config.modifiers.push_back(std::move(m));
 				}
-				m.enabled = item.value("enabled", true);
-				m.magnitude = item.value("magnitude", 1.0f);
-				m.duration = item.value("duration", 1.0f);
-				m.area = item.value("area", 1.0f);
-				m.range = item.value("range", 1.0f);
-				m.cost = item.value("cost", 1.0f);
-				m.experience = item.value("experience", 1.0f);
-				m.burstSeconds = item.value("burstSeconds", 1.0f);
-				m.count = (std::max)(item.value("count", 1), 1);
-				m.minSkill = item.value("minSkill", 0);
-				m.access.read(item);
-				config.modifiers.push_back(std::move(m));
 			}
-		} catch (const std::exception& e) {
-			logs::error("{} is not valid JSON: {}", kConfigPath, e.what());
 		}
 		return config;
 	}
 
-	void save_config()
+	// the shipped file, then every dropped-in file's words (an id already taken is skipped)
+	Config read_shipped()
+	{
+		Config config;
+		try {
+			std::ifstream in(kConfigPath);
+			if (in) {
+				config = parse(nlohmann::json::parse(in, nullptr, true, true));  // comments allowed
+			} else {
+				logs::warn("{} is missing; only dropped-in words", kConfigPath);
+			}
+		} catch (const std::exception& e) {
+			logs::error("{} is not valid JSON: {}", kConfigPath, e.what());
+		}
+		for (const auto& item : dropped_in(kDropFolder, "modifiers")) {
+			auto m = modifier_from(item);
+			if (m.id.empty() || m.words.empty() || std::ranges::any_of(config.modifiers, [&](const Modifier& o) { return o.id == m.id; })) {
+				continue;
+			}
+			config.modifiers.push_back(std::move(m));
+		}
+		return config;
+	}
+
+	json to_json(const Config& a_config)
 	{
 		json doc;
-		doc["about"] = "Voice Casting - Metamagic. Edit in game: MCM, Voice Casting, Add-ons, Metamagic. Numbers are multipliers (1 = no change). Form keys are \"Plugin.esp|0x012FCD\".";
-		doc["wordsAfterIncantation"] = g_config.wordsAfterIncantation;
-		doc["repeatsStack"] = g_config.repeatsStack;
-		doc["maxPerCast"] = g_config.maxPerCast;
-		doc["combatLimit"] = g_config.combatLimit;
-		doc["overLimitCancels"] = g_config.overLimitCancels;
-		doc["overLimitReason"] = g_config.overLimitReason;
-		doc["unmetSkillCancels"] = g_config.unmetSkillCancels;
-		doc["unmetSkillReason"] = g_config.unmetSkillReason;
-		doc["show"] = { { "where", g_config.showWhere }, { "font", g_config.showFont }, { "color", g_config.showColor }, { "size", g_config.showSize }, { "seconds", g_config.showSeconds } };
+		doc["about"] = "Voice Casting - Metamagic, as one character set it in game. Numbers are multipliers (1 = no change). Form keys are \"Plugin.esp|0x012FCD\".";
+		doc["wordsAfterIncantation"] = a_config.wordsAfterIncantation;
+		doc["holdSeconds"] = a_config.holdSeconds;
+		doc["repeatsStack"] = a_config.repeatsStack;
+		doc["maxPerCast"] = a_config.maxPerCast;
+		doc["combatLimit"] = a_config.combatLimit;
+		doc["overLimitCancels"] = a_config.overLimitCancels;
+		doc["overLimitReason"] = a_config.overLimitReason;
+		doc["unmetSkillCancels"] = a_config.unmetSkillCancels;
+		doc["unmetSkillReason"] = a_config.unmetSkillReason;
+		doc["show"] = { { "where", a_config.showWhere }, { "font", a_config.showFont }, { "color", a_config.showColor }, { "size", a_config.showSize }, { "seconds", a_config.showSeconds } };
 		auto& list = doc["modifiers"] = json::array();
-		for (const auto& m : g_config.modifiers) {
+		for (const auto& m : a_config.modifiers) {
 			json item;
 			item["id"] = m.id;
 			item["words"] = m.words;
@@ -144,7 +174,13 @@ namespace
 			m.access.write(item);
 			list.push_back(std::move(item));
 		}
-		write_json(kConfigPath, doc);
+		return doc;
+	}
+
+	// a change made on the settings page: this character's own from now on, kept in the save
+	void save_config()
+	{
+		g_edited = true;
 	}
 
 	std::string upper(std::string a_text)
@@ -153,8 +189,9 @@ namespace
 		return a_text;
 	}
 
-	// the words used, on screen, in the player's script and colour
-	void show_words(const std::vector<const Modifier*>& a_used)
+	// the words used, on screen, in the player's script and colour; a_tail follows them in the
+	// plain font ("..." while the spell is still to come)
+	void show_words(const std::vector<const Modifier*>& a_used, const std::string& a_tail = {})
 	{
 		if (g_config.showWhere == 0 || a_used.empty()) {
 			return;
@@ -163,7 +200,10 @@ namespace
 		for (const auto* m : a_used) {
 			words += (words.empty() ? "" : "   ") + upper(m->words);
 		}
-		const auto html = std::format("<font face='{}' color='#{:06X}' size='{}'>{}</font>", kFonts[g_config.showFont], g_config.showColor, g_config.showSize, words);
+		auto html = std::format("<font face='{}' color='#{:06X}' size='{}'>{}</font>", kFonts[g_config.showFont], g_config.showColor, g_config.showSize, words);
+		if (!a_tail.empty()) {
+			html += std::format("<font color='#{:06X}' size='{}'>{}</font>", g_config.showColor, g_config.showSize, a_tail);
+		}
 		api->Show(html.c_str(), g_config.showWhere == 2 ? "subtitle" : "notification", g_config.showSeconds);
 	}
 
@@ -269,6 +309,29 @@ namespace
 		api->SetInt(a_context, "x.metamagic.spoken", spoken ? 1 : 0);
 	}
 
+	// Voice Casting heard words of ours before their spell: while the phrase is still being said,
+	// or said by themselves and kept for the next cast. Shown at once, so the player sees the
+	// shaping before the spell goes off.
+	void on_modifiers(Context* a_context, void*)
+	{
+		const auto                   ids = text(a_context, Value::kModifiers);
+		std::int32_t                 pending = 0;
+		std::vector<const Modifier*> words;
+		api->GetInt(a_context, Value::kPending, &pending);
+		std::size_t start = 0;
+		while (start < ids.size()) {
+			auto end = ids.find(',', start);
+			end = end == std::string::npos ? ids.size() : end;
+			const auto id = ids.substr(start, end - start);
+			start = end + 1;
+			const auto it = std::ranges::find_if(g_config.modifiers, [&](const Modifier& m) { return m.id == id && m.enabled; });
+			if (it != g_config.modifiers.end() && it->access.available(it->id)) {
+				words.push_back(&*it);
+			}
+		}
+		show_words(words, pending ? "  ..." : "  ~");
+	}
+
 	void post_cast(Context* a_context, void*)
 	{
 		std::int32_t spoken = 0, success = 0;
@@ -284,7 +347,7 @@ namespace
 	void on_gain(RE::TESBoundObject* a_object)
 	{
 		for (const auto& m : g_config.modifiers) {
-			if (m.access.teaches(a_object) && learned.insert(m.id).second) {
+			if (m.enabled && m.access.teaches(a_object) && learned.insert(m.id).second) {
 				logs::info("{} teaches \"{}\"", a_object->GetName(), m.words);
 				api->Show(std::format("{} teaches you a word of shaping: {}", a_object->GetName(), upper(m.words)).c_str(), "notification", 0.0f);
 			}
@@ -296,6 +359,29 @@ namespace
 	{
 		api->UnregisterModifier(a_modifier.id.c_str());
 		return a_modifier.enabled ? std::string(api->RegisterModifier(a_modifier.id.c_str(), a_modifier.words.c_str())) : std::string{};
+	}
+
+	// Makes a_config the one in use: the words Voice Casting listens for follow it.
+	void apply(const Config& a_config)
+	{
+		for (const auto& m : g_config.modifiers) {
+			api->UnregisterModifier(m.id.c_str());
+		}
+		g_config = a_config;
+		g_selected = std::clamp(g_selected, 0, (std::max)(static_cast<int>(g_config.modifiers.size()) - 1, 0));
+		int registered = 0;
+		for (const auto& m : g_config.modifiers) {
+			if (const auto why = listen_for(m); !why.empty()) {
+				logs::warn("modifier \"{}\" (\"{}\") refused: {}", m.id, m.words, why);
+			} else if (m.enabled) {
+				++registered;
+			}
+		}
+		api->SetWaitForPhraseEnd(kOwner, g_config.wordsAfterIncantation);
+		if (VC_API_HAS(api, SetModifierHold)) {
+			api->SetModifierHold(kOwner, g_config.holdSeconds);
+		}
+		logs::info("{} words listened for{}", registered, g_config.wordsAfterIncantation ? "; casts wait for words after the incantation" : "");
 	}
 
 	// ---- the settings page (Voice Casting's MCM, Add-ons) ----
@@ -330,6 +416,8 @@ namespace
 		option(a_page, "header", "", "Rules");
 		option(a_page, "toggle", "r.after", "Words after the incantation", c.wordsAfterIncantation ? "1" : "0", "",
 			"Off: say the words before the incantation, and casts stay instant. On: words after it count too, and every voice cast waits about a quarter second for them.");
+		slider(a_page, "r.hold", "Words said alone wait", c.holdSeconds, "0,30,0.5,{1} s",
+			"Say the words by themselves (\"magna\"), then the spell: they wait this long for it and are shown on screen meanwhile. 0: the words only count in the same breath as the spell.");
 		option(a_page, "toggle", "r.repeat", "Repeated words stack", c.repeatsStack ? "1" : "0", "", "\"magna magna\" applies twice.");
 		slider(a_page, "r.max", "Most words per cast", c.maxPerCast, "0,10,1,{0}", "0: no limit. Extra spoken words are ignored.");
 		slider(a_page, "r.fight", "Shaped casts per fight", c.combatLimit, "0,50,1,{0}", "0: no limit. Words from items and perks don't count.");
@@ -338,13 +426,16 @@ namespace
 		option(a_page, "header", "", "Words (select one to edit it)");
 		for (std::size_t i = 0; i < c.modifiers.size() && i < 40; ++i) {
 			const auto& m = c.modifiers[i];
-			std::string state = !m.enabled ? "off" : !m.access.available(m.id) ? "not known" : m.access.any_automatic() ? "automatic" : "";
+			std::string state = !m.enabled ? "off" : m.access.state(m.id);
 			if (static_cast<int>(i) == g_selected) {
 				state = state.empty() ? "<" : state + " <";
 			}
 			option(a_page, "text", std::format("w.{}", i), m.words, state, "", "Select to edit this word in the right column.");
 		}
 		option(a_page, "input", "add", "Add a word", "", "", "Type a new word (or a few). Ordinary words only: not an incantation syllable like \"ka\", and not stop, cease, enough or release.");
+		option(a_page, "header", "", "This character's settings");
+		option(a_page, "text", "reset", "Back to the mod's settings", g_edited ? "changed" : "as shipped", "",
+			"Changes made here are kept in your save, for this character only; the mod's files are never changed. Select to throw this character's changes away and use the mod's settings again (words other mods added included).");
 
 		option(a_page, "column", "", "");
 		if (g_selected < 0 || g_selected >= static_cast<int>(c.modifiers.size())) {
@@ -395,6 +486,16 @@ namespace
 			show_words({ &a, &b });
 			c.showWhere = was;
 			api->SetString(a_page, "message", "Close the menu to see it.");
+		} else if (id == "reset") {
+			apply(g_shipped);
+			g_edited = false;
+			api->SetString(a_page, "message", "This character uses the mod's settings again.");
+			return;
+		} else if (id == "r.hold") {
+			c.holdSeconds = number;
+			if (VC_API_HAS(api, SetModifierHold)) {
+				api->SetModifierHold(kOwner, number);
+			}
 		} else if (id == "r.after") {
 			c.wordsAfterIncantation = on;
 			api->SetWaitForPhraseEnd(kOwner, on);
@@ -484,22 +585,12 @@ namespace
 			if (!find_api()) {
 				return;
 			}
-			g_config = read_config();
-			int registered = 0;
-			for (const auto& m : g_config.modifiers) {
-				if (const auto why = listen_for(m); !why.empty()) {
-					logs::warn("modifier \"{}\" (\"{}\") refused: {}", m.id, m.words, why);
-				} else if (m.enabled) {
-					++registered;
-				}
-			}
+			g_shipped = read_shipped();
+			apply(g_shipped);
 			api->AddHook(Event::kPreCast, pre_cast, nullptr, 0);
 			api->AddHook(Event::kPostCast, post_cast, nullptr, 0);
+			api->AddHook(Event::kModifiers, on_modifiers, nullptr, 0);  // refused by DLLs before 0.10.0: no early display there
 			api->AddMenuPage(kOwner, "Metamagic", menu, nullptr);
-			if (g_config.wordsAfterIncantation) {
-				api->SetWaitForPhraseEnd(kOwner, true);
-			}
-			logs::info("{} words listened for{}", registered, g_config.wordsAfterIncantation ? "; casts wait for words after the incantation" : "");
 		} else if (a_message->type == SKSE::MessagingInterface::kDataLoaded && api) {
 			watch_gains(on_gain);
 		} else if ((a_message->type == SKSE::MessagingInterface::kPostLoadGame || a_message->type == SKSE::MessagingInterface::kNewGame) && api) {
@@ -512,6 +603,28 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 {
 	SKSE::Init(a_skse);
 	logs::info("Voice Casting - Metamagic {} loaded", SKSE::GetPluginVersion().string());
+	// this character's own settings, kept in the save
+	editsToSave = [] { return g_edited ? to_json(g_config).dump() : std::string{}; };
+	editsLoaded = [](const std::string& a_text) {
+		if (!api) {
+			return;
+		}
+		if (a_text.empty()) {
+			if (g_edited) {
+				apply(g_shipped);
+			}
+			g_edited = false;
+			return;
+		}
+		try {
+			apply(parse(nlohmann::json::parse(a_text)));
+			g_edited = true;
+		} catch (const std::exception& e) {
+			logs::error("this save's Metamagic settings are unreadable ({}); using the mod's", e.what());
+			apply(g_shipped);
+			g_edited = false;
+		}
+	};
 	keep_learned('VCMM');
 	SKSE::GetMessagingInterface()->RegisterListener(on_message);
 	return true;

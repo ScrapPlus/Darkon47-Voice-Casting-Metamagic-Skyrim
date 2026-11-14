@@ -2,12 +2,19 @@
     // Voice Casting - Metamagic. Say a word with an incantation or spell name to shape the cast:
     //   "magna ka zuka"          a stronger Sparks
     //   "vasta longa la duza"    a wider, longer Sun Fire
-    // Easiest edited in game: MCM, Voice Casting, Add-ons, Metamagic (there you can also set how the
-    // words are shown, have items teach words, and make words automatic while an item is worn or a
-    // perk held). Editing in game rewrites this file without these notes. Edits made here apply
-    // the next time the game starts. Every number is a multiplier
-    // (1 = no change) with no upper limit, except "count" (how many times the spell is cast) and
-    // "minSkill" (the skill in the spell's school a word needs; 0 = none).
+    // You never need to edit this file. Change anything in game: MCM, Voice Casting, Add-ons,
+    // Metamagic (how the words are shown, which items or perks teach a word or let you use it,
+    // which make it apply by itself). Those changes are kept in your save, for that character;
+    // this file stays as shipped and is every new character's starting point.
+    //
+    // To add words from another mod, don't edit this file: put a .json of your own in the
+    // VoiceCastingMetamagic folder beside it, holding { "modifiers": [ ... ] } with entries like
+    // the ones below. Every number is a multiplier (1 = no change) with no upper limit, except
+    // "count" (how many times the spell is cast) and "minSkill" (the skill in the spell's school a
+    // word needs; 0 = none). Who can use a word: "learnFrom" / "learnFromPerk" (items or perks
+    // that teach it for good), "usableWhileCarried" / "usableWhileWorn" / "usableWithPerk" (only
+    // while held), "autoWhenWorn" / "autoWhenCarried" / "autoWithPerk" (applies by itself), and
+    // "needsPerk"; forms are written "Plugin.esp|0x012FCD".
     //
     // Words must be ordinary words, not incantation syllables (two letters like "ka" or "zu") and
     // not stop, cease, enough or release. Pick ones nobody says by accident. A word Voice Casting
@@ -16,6 +23,13 @@
     // false: say the words BEFORE the incantation; casts stay instant.
     // true: words after it count too, and every cast waits about a quarter second for them.
     "wordsAfterIncantation": false,
+
+    // words said by themselves ("magna", a pause, then the spell) wait this many seconds for it
+    "holdSeconds": 5,
+
+    // how the words are shown: where 0 off, 1 corner notification, 2 subtitle line (shown while
+    // you are still saying them, before the spell goes off)
+    "show": { "where": 2, "font": 2, "color": 15249472, "size": 24, "seconds": 3 },
 
     // "magna magna" applies twice
     "repeatsStack": true,
