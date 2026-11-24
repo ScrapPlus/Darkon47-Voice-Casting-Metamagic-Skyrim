@@ -391,13 +391,34 @@ namespace
 	void build_page(Context* a_page)
 	{
 		const auto& c = g_config;
-		option(a_page, "header", "", "Showing the words");
-		option(a_page, "menu", "d.where", "Show the words used", c.showWhere == 0 ? "Off" : c.showWhere == 1 ? "Notification" : "Subtitle", "Off|Notification|Subtitle",
-			"When a cast is shaped, its words appear on screen: with the corner messages, or on the subtitle line.");
+		option(a_page, "header", "", "Your words (select one to edit it)");
+		for (std::size_t i = 0; i < c.modifiers.size() && i < 40; ++i) {
+			const auto& m = c.modifiers[i];
+			std::string state = !m.enabled ? "off" : m.access.state(m.id);
+			if (static_cast<int>(i) == g_selected) {
+				state = state.empty() ? "editing" : state + ", editing";
+			}
+			option(a_page, "text", std::format("w.{}", i), m.words, state, "", "Select to edit this word on the right.");
+		}
+		option(a_page, "input", "add", "Add a word", "", "",
+			"Type a new word (or a few). Ordinary words only: not an incantation syllable like \"ka\", and not stop, cease, enough or release.");
+
+		option(a_page, "header", "", "When words count");
+		option(a_page, "toggle", "r.after", "Words may come after the incantation", c.wordsAfterIncantation ? "1" : "0", "",
+			"Off: say the words before the incantation (\"magna ka zuka\"), and casts stay instant. On: after it counts too, but every voice cast waits about a quarter second for them.");
+		slider(a_page, "r.hold", "Words said alone wait for a spell", c.holdSeconds, "0,30,0.5,{1} s",
+			"Say the words by themselves (\"magna\"), then the spell: they wait this long for it. 0: words only count in the same breath as the spell.");
+		option(a_page, "toggle", "r.repeat", "Saying a word twice stacks it", c.repeatsStack ? "1" : "0", "", "\"magna magna\" applies magna twice.");
+		slider(a_page, "r.max", "Most words in one cast", c.maxPerCast, "0,10,1,{0}", "0: no limit. Words past the limit are ignored.");
+		slider(a_page, "r.fight", "Strengthened casts per fight", c.combatLimit, "0,50,1,{0}", "0: no limit. Words that apply by themselves (items, perks) don't count.");
+		option(a_page, "toggle", "r.cancel", "Past the fight limit, the spell fails", c.overLimitCancels ? "1" : "0", "", "Off: past the per-fight limit the spell is cast plain.");
+
+		option(a_page, "header", "", "Showing the words on screen");
+		option(a_page, "menu", "d.where", "Show the words I used", c.showWhere == 0 ? "Off" : c.showWhere == 1 ? "Corner message" : "Subtitle line", "Off|Corner message|Subtitle line",
+			"When a cast is strengthened, its words appear on screen: with the corner messages, or on the subtitle line.");
 		{
-			std::vector<std::string> names;
-			std::string              all = kFontNames, current;
-			std::size_t              at = 0;
+			std::string all = kFontNames, current;
+			std::size_t at = 0;
 			for (int i = 0; at <= all.size(); ++i) {
 				auto end = all.find('|', at);
 				end = end == std::string::npos ? all.size() : end;
@@ -406,36 +427,17 @@ namespace
 				}
 				at = end + 1;
 			}
-			option(a_page, "menu", "d.font", "Script", current, kFontNames, "The lettering the words are shown in. Dragon and Daedric are the game's own alphabets: the words become their runes.");
+			option(a_page, "menu", "d.font", "Lettering", current, kFontNames, "Dragon and Daedric are the game's own alphabets: the words become their runes.");
 		}
-		option(a_page, "color", "d.color", "Colour", std::to_string(c.showColor));
-		slider(a_page, "d.size", "Size", c.showSize, "8,72,1,{0}");
-		slider(a_page, "d.seconds", "Subtitle time", c.showSeconds, "1,15,0.5,{1} s", "How long the words stay on the subtitle line.");
-		option(a_page, "text", "d.test", "Show an example", "", "", "Shows \"MAGNA VASTA\" as your settings would.");
+		option(a_page, "color", "d.color", "Colour", std::to_string(c.showColor), "", "The colour of the words.");
+		slider(a_page, "d.size", "Text size", c.showSize, "8,72,1,{0}", "The size of the words.");
+		slider(a_page, "d.seconds", "Time on the subtitle line", c.showSeconds, "1,15,0.5,{1} s");
+		option(a_page, "button", "d.test", "Preview", "", "", "Shows \"MAGNA VASTA\" as your settings would. Close the menu to see it.");
 
-		option(a_page, "header", "", "Rules");
-		option(a_page, "toggle", "r.after", "Words after the incantation", c.wordsAfterIncantation ? "1" : "0", "",
-			"Off: say the words before the incantation, and casts stay instant. On: words after it count too, and every voice cast waits about a quarter second for them.");
-		slider(a_page, "r.hold", "Words said alone wait", c.holdSeconds, "0,30,0.5,{1} s",
-			"Say the words by themselves (\"magna\"), then the spell: they wait this long for it and are shown on screen meanwhile. 0: the words only count in the same breath as the spell.");
-		option(a_page, "toggle", "r.repeat", "Repeated words stack", c.repeatsStack ? "1" : "0", "", "\"magna magna\" applies twice.");
-		slider(a_page, "r.max", "Most words per cast", c.maxPerCast, "0,10,1,{0}", "0: no limit. Extra spoken words are ignored.");
-		slider(a_page, "r.fight", "Shaped casts per fight", c.combatLimit, "0,50,1,{0}", "0: no limit. Words from items and perks don't count.");
-		option(a_page, "toggle", "r.cancel", "Over the limit, the cast fails", c.overLimitCancels ? "1" : "0", "", "Off: over the per-fight limit the spell is cast plain.");
-
-		option(a_page, "header", "", "Words (select one to edit it)");
-		for (std::size_t i = 0; i < c.modifiers.size() && i < 40; ++i) {
-			const auto& m = c.modifiers[i];
-			std::string state = !m.enabled ? "off" : m.access.state(m.id);
-			if (static_cast<int>(i) == g_selected) {
-				state = state.empty() ? "<" : state + " <";
-			}
-			option(a_page, "text", std::format("w.{}", i), m.words, state, "", "Select to edit this word in the right column.");
-		}
-		option(a_page, "input", "add", "Add a word", "", "", "Type a new word (or a few). Ordinary words only: not an incantation syllable like \"ka\", and not stop, cease, enough or release.");
-		option(a_page, "header", "", "This character's settings");
-		option(a_page, "text", "reset", "Back to the mod's settings", g_edited ? "changed" : "as shipped", "",
-			"Changes made here are kept in your save, for this character only; the mod's files are never changed. Select to throw this character's changes away and use the mod's settings again (words other mods added included).");
+		option(a_page, "header", "", "This character");
+		option(a_page, "button", "reset", "Use the mod's settings again", g_edited ? "changed here" : "as shipped",
+			"Throw away every change made here for this character and use the mod's settings (with the words other mods added)?",
+			"Changes made here are kept in your save, for this character only; the mod's files are never changed.");
 
 		option(a_page, "column", "", "");
 		if (g_selected < 0 || g_selected >= static_cast<int>(c.modifiers.size())) {
@@ -443,21 +445,23 @@ namespace
 			return;
 		}
 		const auto& m = c.modifiers[g_selected];
-		option(a_page, "header", "", "\"" + m.words + "\"");
-		option(a_page, "input", "e.words", "Word", m.words, "", "What you say.");
-		option(a_page, "toggle", "e.enabled", "Enabled", m.enabled ? "1" : "0");
+		option(a_page, "header", "", "Editing \"" + m.words + "\"");
+		option(a_page, "input", "e.words", "What you say", m.words, "", "The word (or words) you say with an incantation.");
+		option(a_page, "toggle", "e.enabled", "Listened for", m.enabled ? "1" : "0", "", "Off: Voice Casting ignores this word.");
+
+		option(a_page, "header", "", "What it does (1x = unchanged)");
 		slider(a_page, "e.magnitude", "Strength", m.magnitude, kMultiplier, "Each effect's magnitude: damage, healing, armour.");
-		slider(a_page, "e.duration", "Duration", m.duration, kMultiplier, "How long effects last. Not for concentration spells: see Burst length.");
+		slider(a_page, "e.duration", "Duration", m.duration, kMultiplier, "How long effects last. For concentration spells see Burst length.");
 		slider(a_page, "e.area", "Area", m.area, kMultiplier, "Area of effect, for spells that have one.");
 		slider(a_page, "e.range", "Range", m.range, kMultiplier, "How far projectiles fly (experimental).");
-		slider(a_page, "e.cost", "Magicka cost", m.cost, kMultiplier);
-		slider(a_page, "e.experience", "Skill experience", m.experience, kMultiplier);
-		slider(a_page, "e.burst", "Burst length", m.burstSeconds, kMultiplier, "A concentration spell's burst.");
-		slider(a_page, "e.count", "Casts", m.count, "1,10,1,{0}", "The spell is cast this many times, each charged.");
+		slider(a_page, "e.burst", "Burst length", m.burstSeconds, kMultiplier, "How long a voice-cast concentration spell runs.");
+		slider(a_page, "e.cost", "Magicka cost", m.cost, kMultiplier, "Below 1 makes the cast cheaper.");
+		slider(a_page, "e.experience", "Skill experience", m.experience, kMultiplier, "Experience the cast gives in its school.");
+		slider(a_page, "e.count", "Times cast", m.count, "1,10,1,{0}", "The spell is cast this many times, each paid for.");
 		slider(a_page, "e.skill", "Skill needed", m.minSkill, "0,100,5,{0}", "Your skill in the spell's school. 0: none.");
 		access_rows(a_page, m.access, m.id, "word");
 		option(a_page, "empty", "", "");
-		option(a_page, "text", "e.remove", "Remove this word", "");
+		option(a_page, "button", "e.remove", "Delete this word", "", "Delete \"" + m.words + "\" for this character?");
 	}
 
 	void change_page(Context* a_page)
@@ -485,7 +489,7 @@ namespace
 			c.showWhere = was == 0 ? 1 : was;
 			show_words({ &a, &b });
 			c.showWhere = was;
-			api->SetString(a_page, "message", "Close the menu to see it.");
+			api->SetString(a_page, "message", "Shown. Close the menu to see it.");
 		} else if (id == "reset") {
 			apply(g_shipped);
 			g_edited = false;

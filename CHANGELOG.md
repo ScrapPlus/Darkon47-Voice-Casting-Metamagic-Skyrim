@@ -1,5 +1,16 @@
 # Voice Casting - Metamagic changelog
 
+## 1.3.0
+A cleaner settings page (Voice Casting's MCM, Add-ons, or its Magelight / Prisma UI page).
+- Your words come first; select one to edit it on the right, where it is marked "editing".
+- Clearer names: "Words may come after the incantation", "Words said alone wait for a spell",
+  "Strengthened casts per fight", "Lettering", "Text size", and "1x = unchanged" over the
+  multipliers. Every option explains itself.
+- "Who can use it" says who can use the word right now, and each limit reads as what it does
+  ("Usable only while wearing...", "To every cast while carrying..."); what is set is listed
+  under it with Remove.
+- Deleting a word and going back to the mod's settings ask first.
+
 ## 1.2.0
 Needs Voice Casting 0.10.0 or later for the on-screen words before the cast and for words said
 on their own. On older versions everything else still works.
