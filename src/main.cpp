@@ -37,6 +37,7 @@ namespace
 		float       burstSeconds = 1.0f;  // multiplier on a concentration spell's burst length
 		int         count = 1;            // casts: multiplied in
 		int         minSkill = 0;         // the spell's school skill it needs
+		bool        dualCast = false;     // 0.14.0: a dual cast, for those with the school's Dual Casting perk
 		Access      access;
 	};
 
@@ -84,6 +85,7 @@ namespace
 		m.burstSeconds = item.value("burstSeconds", 1.0f);
 		m.count = (std::max)(item.value("count", 1), 1);
 		m.minSkill = item.value("minSkill", 0);
+		m.dualCast = item.value("dualCast", false);
 		m.access.read(item);
 		return m;
 	}
@@ -171,6 +173,7 @@ namespace
 			item["burstSeconds"] = m.burstSeconds;
 			item["count"] = m.count;
 			item["minSkill"] = m.minSkill;
+			item["dualCast"] = m.dualCast;
 			m.access.write(item);
 			list.push_back(std::move(item));
 		}
@@ -223,6 +226,60 @@ namespace
 			return 0.0f;
 		}
 		return player->AsActorValueOwner()->GetActorValue(effect->GetMagickSkill());
+	}
+
+	// 0.14.0: the spell's school's Dual Casting perk (Skyrim.esm), when the player has it
+	bool has_dual_perk(RE::SpellItem* a_spell)
+	{
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		auto* item = a_spell ? a_spell->GetCostliestEffectItem() : nullptr;
+		auto* effect = item ? item->baseEffect : nullptr;
+		if (!player || !effect) {
+			return false;
+		}
+		RE::FormID id = 0;
+		switch (effect->GetMagickSkill()) {
+		case RE::ActorValue::kAlteration: id = 0x153CD; break;
+		case RE::ActorValue::kConjuration: id = 0x153CE; break;
+		case RE::ActorValue::kDestruction: id = 0x153CF; break;
+		case RE::ActorValue::kIllusion: id = 0x153D0; break;
+		case RE::ActorValue::kRestoration: id = 0x153D1; break;
+		default: return false;
+		}
+		auto* perk = RE::TESForm::LookupByID<RE::BGSPerk>(id);
+		return perk && player->HasPerk(perk);
+	}
+
+	float game_float(const char* a_name, float a_fallback)
+	{
+		auto* settings = RE::GameSettingCollection::GetSingleton();
+		auto* setting = settings ? settings->GetSetting(a_name) : nullptr;
+		return setting ? setting->GetFloat() : a_fallback;
+	}
+
+	// 0.14.0: a failed cast (spell runes) is measured: our words made it harder and costlier
+	void mishap_measure(Context* a_context, void*)
+	{
+		const auto ids = text(a_context, Value::kModifiers);
+		float      magicka = 0.0f, difficulty = 0.0f;
+		api->GetFloat(a_context, "magicka", &magicka);
+		api->GetFloat(a_context, "difficulty", &difficulty);
+		std::size_t start = 0;
+		while (start < ids.size()) {
+			auto end = ids.find(',', start);
+			end = end == std::string::npos ? ids.size() : end;
+			const auto id = ids.substr(start, end - start);
+			start = end + 1;
+			const auto it = std::ranges::find_if(g_config.modifiers, [&](const Modifier& m) { return m.id == id && m.enabled; });
+			if (it == g_config.modifiers.end()) {
+				continue;
+			}
+			const float cost = it->dualCast ? it->cost * game_float("fMagicDualCastingCostMult", 2.8f) : it->cost;
+			magicka *= cost * static_cast<float>(it->count);
+			difficulty += 10.0f * (std::max)(0.0f, cost * static_cast<float>(it->count) - 1.0f) + 0.1f * static_cast<float>(it->minSkill);
+		}
+		api->SetFloat(a_context, "magicka", magicka);
+		api->SetFloat(a_context, "difficulty", difficulty);
 	}
 
 	void pre_cast(Context* a_context, void*)
@@ -288,6 +345,21 @@ namespace
 					return;
 				}
 				continue;
+			}
+			if (m->dualCast) {
+				// 0.14.0: dual casting, as the game does it: needs the school's Dual Casting perk
+				if (!has_dual_perk(form ? form->As<RE::SpellItem>() : nullptr)) {
+					if (g_config.unmetSkillCancels) {
+						cancel(a_context, "you can't dual cast this school's spells");
+						return;
+					}
+					api->Show(std::format("\"{}\": you need this school's Dual Casting perk.", m->words).c_str(), "notification", 0.0f);
+					continue;
+				}
+				const float power = game_float("fMagicDualCastingEffectivenessBase", 2.2f);
+				scale(a_context, Value::kMagnitude, power);
+				scale(a_context, Value::kDuration, power);
+				scale(a_context, Value::kCost, game_float("fMagicDualCastingCostMult", 2.8f));
 			}
 			scale(a_context, Value::kMagnitude, m->magnitude);
 			scale(a_context, Value::kDuration, m->duration);
@@ -459,6 +531,8 @@ namespace
 		slider(a_page, "e.experience", "Skill experience", m.experience, kMultiplier, "Experience the cast gives in its school.");
 		slider(a_page, "e.count", "Times cast", m.count, "1,10,1,{0}", "The spell is cast this many times, each paid for.");
 		slider(a_page, "e.skill", "Skill needed", m.minSkill, "0,100,5,{0}", "Your skill in the spell's school. 0: none.");
+		option(a_page, "toggle", "e.dual", "Dual cast", m.dualCast ? "1" : "0", "",
+			"A dual cast, as with both hands: the game's dual-casting strength and cost on top of the numbers above. Needs the Dual Casting perk of the spell's school.");
 		access_rows(a_page, m.access, m.id, "word");
 		option(a_page, "empty", "", "");
 		option(a_page, "button", "e.remove", "Delete this word", "", "Delete \"" + m.words + "\" for this character?");
@@ -563,6 +637,8 @@ namespace
 			m->count = (std::max)(static_cast<int>(number), 1);
 		} else if (id == "e.skill") {
 			m->minSkill = static_cast<int>(number);
+		} else if (id == "e.dual") {
+			m->dualCast = value == "1";
 		} else if (id == "e.remove") {
 			api->UnregisterModifier(m->id.c_str());
 			learned.erase(m->id);
@@ -594,6 +670,7 @@ namespace
 			api->AddHook(Event::kPreCast, pre_cast, nullptr, 0);
 			api->AddHook(Event::kPostCast, post_cast, nullptr, 0);
 			api->AddHook(Event::kModifiers, on_modifiers, nullptr, 0);  // refused by DLLs before 0.10.0: no early display there
+			api->AddHook(Event::kMishapMeasure, mishap_measure, nullptr, 0);  // refused before 0.14.0
 			api->AddMenuPage(kOwner, "Metamagic", menu, nullptr);
 		} else if (a_message->type == SKSE::MessagingInterface::kDataLoaded && api) {
 			watch_gains(on_gain);

@@ -10,7 +10,8 @@
     // To add words from another mod, don't edit this file: put a .json of your own in the
     // VoiceCastingMetamagic folder beside it, holding { "modifiers": [ ... ] } with entries like
     // the ones below. Every number is a multiplier (1 = no change) with no upper limit, except
-    // "count" (how many times the spell is cast) and "minSkill" (the skill in the spell's school a
+    // "count" (how many times the spell is cast), "dualCast" (true: a dual cast, needing the
+    // school's Dual Casting perk) and "minSkill" (the skill in the spell's school a
     // word needs; 0 = none). Who can use a word: "learnFrom" / "learnFromPerk" (items or perks
     // that teach it for good), "usableWhileCarried" / "usableWhileWorn" / "usableWithPerk" (only
     // while held), "autoWhenWorn" / "autoWhenCarried" / "autoWithPerk" (applies by itself), and
@@ -56,6 +57,9 @@
         { "id": "widen", "words": "vasta", "area": 1.75, "cost": 1.5 },
         // how far projectiles fly
         { "id": "reach", "words": "procul", "range": 2.0, "cost": 1.25 },
+        // a dual cast, as with both hands (the game's 2.2x strength and duration, 2.8x cost); only
+        // for spells of a school whose Dual Casting perk you have
+        { "id": "dual", "words": "dupla", "dualCast": true },
         // the spell cast twice, each charged its cost
         { "id": "twin", "words": "gemini", "count": 2 },
         // one much stronger cast

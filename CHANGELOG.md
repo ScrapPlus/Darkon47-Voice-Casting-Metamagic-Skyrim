@@ -1,5 +1,15 @@
 # Voice Casting - Metamagic changelog
 
+## 1.4.0
+- **Dupla: a dual cast by voice.** Say "dupla" with a spell for the game's dual-cast strength and
+  duration (2.2x) at its dual-cast cost (2.8x). It needs the Dual Casting perk of the spell's
+  school; without it the word is ignored (or, with "unmet skill cancels", the cast stops). Any word
+  can be made a dual cast on the settings page ("Dual cast"). A character whose Metamagic settings
+  were changed in game keeps them: add the word there, or use "Back to the mod's settings".
+- With Voice Casting 0.14.0's spell runes, a cast that breaks is measured with your words in it:
+  each costlier word raises the magicka that went wrong and the spell's difficulty, so a
+  broken "magna tria" spell goes wrong worse than a plain one.
+
 ## 1.3.0
 A cleaner settings page (Voice Casting's MCM, Add-ons, or its Magelight / Prisma UI page).
 - Your words come first; select one to edit it on the right, where it is marked "editing".
